@@ -15,11 +15,14 @@
 
 ## 特性
 
-- **可交互 3D 地球**：拖动旋转、滚轮缩放，点击节点查看详情。
+- **可交互 3D 地球**：拖动旋转、滚轮缩放；有节点的国家/地区会点亮（港澳台单独计算），点击查看详情。
+- **IP 自动定位**：按 agent 连接的公网 IP 用本地 IP 库定位，不调用任何在线接口；也可以逐台手动指定。
+- **系统图标**：识别常见 Linux 发行版、群晖 DSM、威联通 QTS、TrueNAS、Unraid、OpenMediaVault、Proxmox VE 等。
 - **实时指标**：CPU、内存、硬盘、网速、流量、负载、连接数，保留 24 小时历史曲线。
 - **三网 + 国际延迟**：每台机器用 TCP ping 探测电信、联通、移动和 Deutsche Telekom，保留 48 小时延迟和丢包；目标可以自定义。
 - **网站监控**：从各台机器分布式探测 HTTP(S)，检查状态码和关键字，显示 30 天可用率条和证书剩余天数。多数探测点失败才判定为故障。
 - **账单与到期提醒**：记录价格、周期和到期日，支持自动续费推算。
+- **月流量统计**：按账单日重置（免费机器为每月 1 号），重置日和计算方式（双向/仅出站/仅入站/取较大）可逐台设置，支持限额进度条。
 - **Telegram 告警**：离线、CPU/内存/硬盘过高、丢包、网站故障、证书和账单即将到期、每日摘要、登录和终端通知。
 - **网页安装命令**：后台一键生成带一次性令牌的安装命令，支持 amd64 和 arm64。
 - **可选网页终端**：默认关闭，需要三层开关同时打开，详见下文。
@@ -94,6 +97,7 @@ docker run --rm -p 8650:8650 -e ARGUS_DEMO=1 bytezen/argus
 | `ARGUS_LISTEN` | `--listen` | `0.0.0.0:8650` | 监听地址；二进制部署时默认为 `127.0.0.1:8650` |
 | `ARGUS_DATA` | `--data` | `/data` | 数据目录 |
 | `ARGUS_DIST` | `--dist` | `/opt/argus/dist` | agent 二进制目录，镜像已内置 |
+| `ARGUS_GEOIP` | `--geoip` | `auto` | IP 定位：`auto` 自动下载 DB-IP City Lite 到数据目录并每月更新（约 125 MB）；`off` 关闭；或填一个 `.mmdb` 城市库路径（DB-IP / GeoLite2-City） |
 | `ARGUS_TRUSTED_PROXIES` | `--trusted-proxies` | `127.0.0.1/8,::1/128` | 信任哪些来源的 `X-Real-IP` 和 `X-Forwarded-For`，逗号分隔的 CIDR |
 | `ARGUS_DEMO` | `--demo` | 关 | 设为 `1` 时填充虚构数据，仅用于预览 |
 | `TZ` | | `UTC` | 时区，影响每日摘要的发送时间和账单日期 |
@@ -200,11 +204,15 @@ deploy/            Caddy 与 nginx 配置示例
 - [d3-geo / d3-array](https://github.com/d3/d3)（ISC）
 - [topojson-client](https://github.com/topojson/topojson-client)（ISC）
 - [world-atlas](https://github.com/topojson/world-atlas)（ISC，数据来自 Natural Earth）
+- [Simple Icons](https://github.com/simple-icons/simple-icons)（CC0，系统图标；商标归各自所有者）
+
+IP 定位数据：[IP Geolocation by DB-IP](https://db-ip.com)（CC BY 4.0），运行时下载，不包含在仓库和镜像中。
 
 Go 依赖：
 
 - [coder/websocket](https://github.com/coder/websocket)（ISC）
 - [creack/pty](https://github.com/creack/pty)（MIT）
+- [oschwald/maxminddb-golang](https://github.com/oschwald/maxminddb-golang)（ISC）
 
 ## 许可证
 
