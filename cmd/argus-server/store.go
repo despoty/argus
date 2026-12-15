@@ -116,10 +116,13 @@ type Data struct {
 
 // Store guards the persistent configuration. All mutations go through Update.
 type Store struct {
-	mu   sync.RWMutex
-	path string
-	d    Data
+	mu     sync.RWMutex
+	path   string
+	d      Data
+	onSave func() // called after every successful save (HA replication)
 }
+
+func (s *Store) setOnSave(f func()) { s.mu.Lock(); s.onSave = f; s.mu.Unlock() }
 
 func defaultData() Data {
 	return Data{
@@ -162,7 +165,13 @@ func (s *Store) saveLocked() error {
 	if err := os.WriteFile(tmp, b, 0o600); err != nil {
 		return err
 	}
-	return os.Rename(tmp, s.path)
+	if err := os.Rename(tmp, s.path); err != nil {
+		return err
+	}
+	if s.onSave != nil {
+		s.onSave()
+	}
+	return nil
 }
 
 // View runs f with a read lock. f must not retain references.

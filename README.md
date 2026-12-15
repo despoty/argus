@@ -25,6 +25,7 @@
 - **月流量统计**：按账单日重置（免费机器为每月 1 号），重置日和计算方式（双向/仅出站/仅入站/取较大）可逐台设置，支持限额进度条。
 - **Telegram 告警**：离线、CPU/内存/硬盘过高、丢包、网站故障、证书和账单即将到期、每日摘要、登录和终端通知。
 - **网页安装命令**：后台一键生成带一次性令牌的安装命令，支持 amd64 和 arm64。
+- **可选高可用**：多个面板节点 + 见证节点按多数租约选主，热备实时同步，主节点故障约 25 秒自动接管，可自动切换 Cloudflare DNS。
 - **可选网页终端**：默认关闭，需要三层开关同时打开，详见下文。
 - **命令行批量控制**：在面板所在主机上用 `argus-server exec all '命令'` 通过同一条终端通道在所有机器上执行命令，或用 `argus-server shell <机器>` 打开交互终端。只监听数据目录里的本地 unix socket（仅 root 可用），同样受三层开关约束并写入审计日志；Docker 部署用 `docker exec argus argus-server exec ...`。
 - **小而省**：镜像约 27 MB，服务端常驻内存几十 MB；agent 是单个静态二进制。前端只用原生 JS，第三方库全部内嵌，不依赖任何 CDN。
@@ -131,6 +132,38 @@ docker compose start argus
 curl -fsSL https://status.example.com/install.sh | sudo bash -s -- --uninstall
 ```
 
+## 高可用（可选）
+
+面板默认单机运行。要避免单点故障，可以用两台或更多面板节点加若干见证节点组成集群：同一时刻只有一个主节点提供服务，其余面板节点热备，主节点故障时自动接管。
+
+- **选主**：主节点每 3 秒向所有成员续一次租约（15 秒），必须拿到过半投票；续不上就立即退出，所以不会同时出现两个主。成员总数建议为奇数，或 2 面板 + 2 见证（4 票，需 3 票）。
+- **同步**：主节点每次改配置立即推送 `data.json`，历史数据每 30 秒推送一次；备节点只接受当前租约持有者的推送。
+- **接管**：主节点失联约 25 秒后，优先级最高的健康备节点接管；可选地通过 Cloudflare API 把面板域名的 A/AAAA 记录改到自己（TTL 60），并发送 Telegram 通知。
+- **交还**：优先级更高的节点恢复并保持同步 10 分钟后，自动交还主节点。
+- **计划内重启**：主节点收到 SIGTERM 时先推送数据并释放租约，备节点约 10 秒接管。
+- **入口**：建议每个面板节点前的反向代理都把所有面板节点列为上游，并以 `/` 做健康检查（备节点返回 503），这样 DNS 未生效时请求也能到达当前主节点。
+
+HA 接口（默认端口 8651）只应监听在内网（例如 Tailscale / WireGuard 地址），所有请求都需要共享密钥。
+
+| 环境变量 | 说明 |
+| --- | --- |
+| `ARGUS_HA_NODE` | 本节点名称，必须出现在 `ARGUS_HA_PEERS` 中；设置后即启用 HA |
+| `ARGUS_HA_PEERS` | 所有成员：`名称=http://内网地址:8651`，逗号分隔，各节点相同 |
+| `ARGUS_HA_PANELS` | 面板节点，按优先级排序；不在其中的成员是见证节点 |
+| `ARGUS_HA_LISTEN` | HA 接口监听地址，例如 `100.64.0.1:8651` |
+| `ARGUS_HA_SECRET` | 共享密钥，至少 24 个字符，各节点相同 |
+| `ARGUS_HA_DNS_TOKEN` / `ARGUS_HA_DNS_ZONE` / `ARGUS_HA_DNS_NAME` | 可选：Cloudflare 令牌（仅需该 zone 的 DNS 编辑权限）、zone 名和面板域名 |
+| `ARGUS_HA_PUBLIC_IPV4` / `ARGUS_HA_PUBLIC_IPV6` | 可选：接管时写入 DNS 的本节点公网地址 |
+
+见证节点只运行投票服务，几乎不占资源：
+
+```bash
+argus-server witness     # 见证节点（同样读取上面的 ARGUS_HA_* 变量）
+argus-server ha          # 在任意成员上查看各节点角色、租约和同步情况
+```
+
+在任意成员上，`argus-server servers / exec / shell` 会自动找到当前主节点执行。
+
 ## 安全模型
 
 **agent**
@@ -226,6 +259,8 @@ Go 依赖：
 ## English
 
 Argus is a lightweight, security-first, self-hosted server monitoring dashboard (a hardened alternative to Nezha). The UI is currently in Chinese.
+
+**High availability (optional).** Run two or more panel nodes plus witnesses (`argus-server witness`). Only the node holding a lease from a majority of members serves; it re-checks every 3 s and exits if it cannot renew, so leaders never overlap. The leader replicates `data.json` on every change and history every 30 s; a standby takes over about 25 s after the leader fails, can repoint a Cloudflare DNS record and notifies Telegram, and hands back to a higher-priority node once it has been healthy and in sync for 10 minutes. Configure with the `ARGUS_HA_*` variables above; keep the HA port on a private network.
 
 - **Monitoring:** interactive 3D globe; real-time CPU, memory, disk, network and load; 24 h history.
 - **Latency:** TCP-ping latency and loss to configurable targets, kept for 48 h.

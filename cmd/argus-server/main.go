@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"text/template"
 	"time"
@@ -75,37 +76,77 @@ func main() {
 	if err := os.MkdirAll(*dataDir, 0o700); err != nil {
 		log.Fatal(err)
 	}
-	st, err := openStore(*dataDir)
-	if err != nil {
-		log.Fatalf("open store: %v", err)
-	}
-	_ = st.Update(func(d *Data) error { d.Settings.PublicURL = strings.TrimRight(*publicURL, "/"); return nil })
-
-	app := newApp(*dataDir, *distDir, st)
 	if *demo && *geoip == "auto" {
 		*geoip = "off" // demo servers carry their own coordinates
 	}
-	app.geo = newGeo(*dataDir, *geoip)
-	app.geo.start(app.relocateAll)
-	if env("ARGUS_CONTROL", "on") != "off" {
-		app.serveControl(controlPath(*dataDir))
-	}
-	if *demo {
-		log.Printf("DEMO MODE: fictional servers with synthetic data; do not use in production")
-		app.startDemo()
-	}
-	go app.alerts.loop()
-	go func() {
-		for range time.Tick(10 * time.Minute) {
-			if err := app.rt.save(*dataDir); err != nil {
-				log.Printf("save history: %v", err)
-			}
+	buildApp := func() *App {
+		st, err := openStore(*dataDir)
+		if err != nil {
+			log.Fatalf("open store: %v", err)
 		}
-	}()
+		_ = st.Update(func(d *Data) error { d.Settings.PublicURL = strings.TrimRight(*publicURL, "/"); return nil })
+		app := newApp(*dataDir, *distDir, st)
+		app.geo = newGeo(*dataDir, *geoip)
+		app.geo.start(app.relocateAll)
+		if env("ARGUS_CONTROL", "on") != "off" {
+			app.serveControl(controlPath(*dataDir))
+		}
+		if *demo {
+			log.Printf("DEMO MODE: fictional servers with synthetic data; do not use in production")
+			app.startDemo()
+		}
+		go app.alerts.loop()
+		go func() {
+			for range time.Tick(10 * time.Minute) {
+				if err := app.rt.save(*dataDir); err != nil {
+					log.Printf("save history: %v", err)
+				}
+			}
+		}()
+		return app
+	}
+
+	var handler swapHandler
+	var cur atomic.Pointer[App]
+	haCfg, err := loadHAConfig()
+	if err != nil {
+		log.Fatalf("ha: %v", err)
+	}
+	var ha *haNode
+	if haCfg == nil {
+		app := buildApp()
+		cur.Store(app)
+		handler.set(securityHeaders(app.routes()))
+	} else {
+		if !haCfg.isPanel(haCfg.Node) {
+			log.Fatalf("ha: %s is a witness here; run `argus-server witness` instead", haCfg.Node)
+		}
+		if *demo {
+			log.Fatal("ha: demo mode cannot be combined with HA")
+		}
+		ha = newHANode(haCfg, *dataDir)
+		handler.set(standbyHandler(haCfg.Node))
+		go func() {
+			hs := &http.Server{Addr: haCfg.Listen, Handler: ha.handler(), ReadHeaderTimeout: 5 * time.Second}
+			log.Fatal(hs.ListenAndServe())
+		}()
+		ha.promote = func() {
+			app := buildApp()
+			cur.Store(app)
+			haApp = app
+			app.store.setOnSave(func() { ha.pushNow(false) })
+			ha.ctl.Store(app.controlMux())
+			handler.set(securityHeaders(app.routes()))
+			go ha.replicate(app)
+		}
+		ha.onLead = func() { haOnLead(cur.Load(), haCfg) }
+		log.Printf("ha: node %s starts as standby (%d members, quorum %d, panels %v)", haCfg.Node, len(haCfg.Order), haCfg.quorum(), haCfg.Panels)
+		go ha.run()
+	}
 
 	srv := &http.Server{
 		Addr:              *listen,
-		Handler:           securityHeaders(app.routes()),
+		Handler:           &handler,
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 		MaxHeaderBytes:    16 << 10,
@@ -115,7 +156,13 @@ func main() {
 		signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT)
 		<-sig
 		log.Printf("shutting down")
-		_ = app.rt.save(*dataDir)
+		if app := cur.Load(); app != nil {
+			_ = app.rt.save(*dataDir)
+		}
+		if ha != nil && ha.isLeader() { // planned stop: hand over quickly
+			ha.pushNow(true)
+			ha.releaseAll()
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_ = srv.Shutdown(ctx)
@@ -363,6 +410,12 @@ func subcommand(cmd string, args []string) {
 	timeout := fsf.Duration("timeout", 10*time.Minute, "exec: per-server timeout")
 	_ = fsf.Parse(args)
 	switch cmd {
+	case "witness":
+		runWitness()
+		return
+	case "ha":
+		cliHAStatus()
+		return
 	case "servers":
 		cliServers(*dataDir)
 		return
@@ -446,6 +499,6 @@ func subcommand(cmd string, args []string) {
 		}
 		fmt.Printf("curl -fsSL %s/install.sh | sudo bash -s -- --token %s\n", pub, tok)
 	default:
-		log.Fatalf("unknown command %q (commands: servers, exec, shell, setup-code, reset-admin, seed, install-token, version)", cmd)
+		log.Fatalf("unknown command %q (commands: witness, ha, servers, exec, shell, setup-code, reset-admin, seed, install-token, version)", cmd)
 	}
 }

@@ -16,6 +16,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -38,12 +39,18 @@ func (app *App) serveControl(path string) {
 		return
 	}
 	_ = os.Chmod(path, 0o600)
+	log.Printf("control socket on %s", path)
+	srv := &http.Server{Handler: app.controlMux(), ReadHeaderTimeout: 10 * time.Second}
+	go func() { _ = srv.Serve(ln) }()
+}
+
+// controlMux serves the local socket and, on an HA leader, /ha/v1/ctl/ for
+// authenticated cluster members (so `argus exec` works from any member).
+func (app *App) controlMux() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/servers", app.ctlServers)
 	mux.HandleFunc("GET /v1/term", app.ctlTerm)
-	log.Printf("control socket on %s", path)
-	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
-	go func() { _ = srv.Serve(ln) }()
+	return mux
 }
 
 type ctlServer struct {
@@ -130,7 +137,11 @@ func (app *App) ctlTerm(w http.ResponseWriter, r *http.Request) {
 	if purpose != "" {
 		detail += " · " + purpose
 	}
-	app.store.Audit("local", controlActor, "terminal.cli", detail)
+	actor := controlActor
+	if via := r.Header.Get("X-Argus-Via"); via != "" {
+		actor = "root@" + clip(via, 40)
+	}
+	app.store.Audit("local", actor, "terminal.cli", detail)
 	var notify bool
 	app.store.View(func(d *Data) { notify = d.Alerts.NotifyTerm })
 	if notify && !strings.HasPrefix(purpose, "exec") { // exec batches would spam; they are audited
@@ -161,12 +172,50 @@ func (app *App) ctlTerm(w http.ResponseWriter, r *http.Request) {
 
 // ---------------- client side ----------------
 
+var ctlCached *http.Client
+
+// ctlClient talks to the local control socket when a panel runs here, and
+// otherwise (HA cluster member) to the current leader over the HA API.
 func ctlClient(dataDir string) *http.Client {
+	if ctlCached != nil {
+		return ctlCached
+	}
 	sock := controlPath(dataDir)
-	return &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+	if c, err := net.DialTimeout("unix", sock, time.Second); err == nil {
+		c.Close()
+		ctlCached = &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "unix", sock)
+		}}}
+		return ctlCached
+	}
+	if cfg, err := loadHAConfig(); err == nil && cfg != nil {
+		n := newHANode(cfg, "")
+		if leader := n.findLeader(); leader != "" {
+			ctlCached = &http.Client{Transport: &haCtlTransport{base: cfg.Peers[leader], secret: cfg.Secret, node: cfg.Node}}
+			return ctlCached
+		}
+	}
+	ctlCached = &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		var d net.Dialer
 		return d.DialContext(ctx, "unix", sock)
 	}}}
+	return ctlCached
+}
+
+type haCtlTransport struct{ base, secret, node string }
+
+func (t *haCtlTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	u, err := url.Parse(t.base + "/ha/v1/ctl" + r.URL.Path)
+	if err != nil {
+		return nil, err
+	}
+	u.RawQuery = r.URL.RawQuery
+	r2 := r.Clone(r.Context())
+	r2.URL, r2.Host = u, u.Host
+	r2.Header.Set("Authorization", "Bearer "+t.secret)
+	r2.Header.Set("X-Argus-Node", t.node)
+	return http.DefaultTransport.RoundTrip(r2)
 }
 
 func ctlListServers(dataDir string) ([]ctlServer, error) {
