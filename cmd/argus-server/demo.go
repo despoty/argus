@@ -8,6 +8,7 @@ import (
 	"math"
 	"math/rand/v2"
 	"strconv"
+	"strings"
 	"time"
 
 	"argus/internal/proto"
@@ -29,7 +30,7 @@ var demoServers = []demoServer{
 	{"hk-edge", "Asia", "Hong Kong", "hk", 22.32, 114.17, 2, 2, 40, "Ubuntu 24.04", "kvm", "Intel Xeon Gold 6148", 9, "month", "$4.5", false},
 	{"sg-relay", "Asia", "Singapore", "sg", 1.35, 103.82, 2, 4, 60, "Debian 12", "kvm", "AMD EPYC 7B13", 12, "quarter", "$15", false},
 	{"fra-core", "Europe", "Frankfurt", "de", 50.11, 8.68, 8, 16, 320, "Debian 12", "kvm", "AMD EPYC 9634", 34, "year", "€96", false},
-	{"ams-storage", "Europe", "Amsterdam", "nl", 52.37, 4.90, 4, 8, 2000, "Ubuntu 22.04", "kvm", "Intel Xeon E5-2697 v4", 7, "month", "€12", false},
+	{"ams-storage", "Europe", "Amsterdam", "nl", 52.37, 4.90, 4, 8, 2000, "DSM 7.2", "kvm", "Intel Xeon E5-2697 v4", 7, "month", "€12", false},
 	{"lon-web", "Europe", "London", "gb", 51.51, -0.13, 2, 4, 80, "Alpine 3.20", "kvm", "Intel Xeon Platinum 8358", 22, "month", "£5", false},
 	{"lax-gpu", "America", "Los Angeles", "us", 34.05, -118.24, 16, 64, 1000, "Ubuntu 24.04", "dedicated", "AMD Ryzen 9 7950X", 46, "month", "$89", false},
 	{"nyc-backup", "America", "New York", "us", 40.71, -74.01, 1, 1, 500, "Debian 11", "openvz", "Intel Xeon E3-1230 v3", 3, "year", "$18", false},
@@ -110,7 +111,8 @@ func (app *App) startDemo() {
 	for i, s := range servers {
 		sp := spec(s.Name, i)
 		l := rt.live(s.ID)
-		l.Host = proto.HostInfo{Hostname: sp.name, OS: "linux", OSVersion: sp.os, Kernel: "6.1.0-28-amd64", Arch: "x86_64",
+		osID, osVer, _ := strings.Cut(sp.os, " ")
+		l.Host = proto.HostInfo{Hostname: sp.name, OS: strings.ToLower(osID), OSVersion: osVer, Kernel: "6.1.0-28-amd64", Arch: "x86_64",
 			CPUModel: sp.cpu, CPUCores: sp.cores, Virtualization: sp.virt, MemTotal: uint64(sp.memGB * (1 << 30)),
 			DiskTotal: uint64(sp.diskGB * (1 << 30)), BootTime: now.Add(-time.Duration(20+i*13) * 24 * time.Hour).Unix()}
 		l.AgentVer, l.IP = proto.Version, "203.0.113."+strconv.Itoa(10+i) // RFC 5737 documentation range
@@ -173,7 +175,12 @@ func (app *App) startDemo() {
 				}
 				l := rt.live(s.ID)
 				l.Online, l.LastSeen = true, t
-				l.addState(demoState(sp, t.Unix()))
+				st := demoState(sp, t.Unix())
+				l.addState(st)
+				pp := periodFor(resetDay(&s, t), t)
+				days := t.Sub(pp.Start).Hours() / 24
+				l.Traffic = Traffic{Period: pp.Start.Format("2006-01-02"), Since: pp.Start,
+					Rx: uint64(float64(st.NetRx) * 2600 * days), Tx: uint64(float64(st.NetTx) * 2600 * days)} // ~3% average utilisation
 				if n%20 == 1 {
 					base := demoBaseMs(sp.cc)
 					var rs []proto.PingResult

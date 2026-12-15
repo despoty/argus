@@ -42,6 +42,7 @@ type pubServer struct {
 	Lon       float64                     `json:"lon"`
 	Bandwidth string                      `json:"bandwidth"`
 	TrafficGB float64                     `json:"traffic_gb"`
+	Traffic   *pubTraffic                 `json:"traffic,omitempty"`
 	Online    bool                        `json:"online"`
 	Since     int64                       `json:"since"`
 	LastSeen  int64                       `json:"last_seen"`
@@ -123,6 +124,7 @@ func (app *App) buildOverview(admin bool) []byte {
 		}
 		p.Billing = b
 		if l := app.rt.srv[s.ID]; l != nil {
+			p.Traffic = makePubTraffic(&s, l.Traffic, now)
 			p.Online, p.Since, p.LastSeen = l.Online, l.Since.Unix(), l.LastSeen.Unix()
 			if l.LastSeen.IsZero() {
 				p.LastSeen = 0
@@ -329,8 +331,11 @@ type serverReq struct {
 	Country         string  `json:"country"`
 	Lat             float64 `json:"lat"`
 	Lon             float64 `json:"lon"`
+	GeoManual       bool    `json:"geo_manual"`
 	Bandwidth       string  `json:"bandwidth"`
 	TrafficGB       float64 `json:"traffic_gb"`
+	TrafficResetDay int     `json:"traffic_reset_day"`
+	TrafficMode     string  `json:"traffic_mode"`
 	Billing         Billing `json:"billing"`
 	TerminalEnabled bool    `json:"terminal_enabled"`
 }
@@ -346,6 +351,10 @@ func (q *serverReq) validate() string {
 		return "国家代码应为两位字母"
 	case q.Lat < -90 || q.Lat > 90 || q.Lon < -180 || q.Lon > 180:
 		return "经纬度超出范围"
+	case q.TrafficResetDay < 0 || q.TrafficResetDay > 31:
+		return "流量重置日应为 1-31（0 表示跟随账单日）"
+	case !map[string]bool{"": true, "sum": true, "out": true, "in": true, "max": true}[q.TrafficMode]:
+		return "无效的流量计算方式"
 	}
 	for _, d := range []string{q.Billing.Start, q.Billing.End} {
 		if d != "" {
@@ -361,8 +370,12 @@ func (q *serverReq) validate() string {
 }
 
 func (q *serverReq) apply(s *ServerCfg) {
-	s.Name, s.Tag, s.Order, s.Hidden, s.Location, s.CountryCode = q.Name, q.Tag, q.Order, q.Hidden, q.Location, q.Country
-	s.Lat, s.Lon, s.Bandwidth, s.TrafficLimitGB, s.Billing, s.TerminalEnabled = q.Lat, q.Lon, q.Bandwidth, q.TrafficGB, q.Billing, q.TerminalEnabled
+	s.Name, s.Tag, s.Order, s.Hidden, s.GeoManual = q.Name, q.Tag, q.Order, q.Hidden, q.GeoManual
+	if q.GeoManual {
+		s.Location, s.CountryCode, s.Lat, s.Lon = q.Location, q.Country, q.Lat, q.Lon
+	}
+	s.Bandwidth, s.TrafficLimitGB, s.Billing, s.TerminalEnabled = q.Bandwidth, q.TrafficGB, q.Billing, q.TerminalEnabled
+	s.TrafficResetDay, s.TrafficMode = q.TrafficResetDay, q.TrafficMode
 }
 
 func (app *App) installInfo(serverID string) (map[string]string, error) {
@@ -447,6 +460,17 @@ func (app *App) handleServerUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	app.store.Audit(clientIP(r), app.actor(r), "server.update", q.Name+fmt.Sprintf(" (terminal=%v)", q.TerminalEnabled))
+	if !q.GeoManual { // switched (back) to automatic: place it now if it is connected
+		app.rt.mu.RLock()
+		ip := ""
+		if l := app.rt.srv[id]; l != nil {
+			ip = l.IP
+		}
+		app.rt.mu.RUnlock()
+		if ip != "" {
+			app.locate(id, ip)
+		}
+	}
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 

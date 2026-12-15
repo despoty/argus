@@ -27,8 +27,11 @@ type ServerCfg struct {
 	CountryCode     string    `json:"country"`
 	Lat             float64   `json:"lat"`
 	Lon             float64   `json:"lon"`
-	Bandwidth       string    `json:"bandwidth"` // free text, e.g. "1Gbps"
+	GeoManual       bool      `json:"geo_manual"` // location typed in by hand; skip IP geolocation
+	Bandwidth       string    `json:"bandwidth"`  // free text, e.g. "1Gbps"
 	TrafficLimitGB  float64   `json:"traffic_gb"`
+	TrafficResetDay int       `json:"traffic_reset_day"` // 1-31; 0 = billing day (1st for free servers)
+	TrafficMode     string    `json:"traffic_mode"`      // sum (default) | out | in | max
 	Billing         Billing   `json:"billing"`
 	TerminalEnabled bool      `json:"terminal_enabled"` // per-server web switch
 	SecretHash      string    `json:"secret_hash,omitempty"`

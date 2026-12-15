@@ -46,6 +46,35 @@ const fmtDur = s => {
   return d ? `${d}天 ${hh}时` : hh ? `${hh}时 ${m}分` : `${m}分`;
 };
 const pct = (a, b) => b ? Math.min(100, 100 * a / b) : 0;
+// os-release ID (or the agent's NAS / hypervisor detection) -> [icon, display name]
+const OS = {
+  debian: ['debian', 'Debian'], ubuntu: ['ubuntu', 'Ubuntu'], centos: ['centos', 'CentOS'], rocky: ['rockylinux', 'Rocky Linux'], almalinux: ['almalinux', 'AlmaLinux'],
+  fedora: ['fedora', 'Fedora'], rhel: ['redhat', 'RHEL'], arch: ['archlinux', 'Arch Linux'], alpine: ['alpinelinux', 'Alpine'], opensuse: ['opensuse', 'openSUSE'],
+  'opensuse-leap': ['opensuse', 'openSUSE Leap'], 'opensuse-tumbleweed': ['opensuse', 'openSUSE TW'], sles: ['suse', 'SLES'], gentoo: ['gentoo', 'Gentoo'],
+  linuxmint: ['linuxmint', 'Linux Mint'], kali: ['kalilinux', 'Kali'], manjaro: ['manjaro', 'Manjaro'], nixos: ['nixos', 'NixOS'], ol: ['oracle', 'Oracle Linux'],
+  amzn: ['amazonwebservices', 'Amazon Linux'], raspbian: ['raspberrypi', 'Raspberry Pi OS'], deepin: ['deepin', 'Deepin'], elementary: ['elementary', 'elementary OS'],
+  pop: ['popos', 'Pop!_OS'], void: ['voidlinux', 'Void'], zorin: ['zorin', 'Zorin OS'], endeavouros: ['endeavouros', 'EndeavourOS'], slackware: ['slackware', 'Slackware'],
+  mx: ['mxlinux', 'MX Linux'], alinux: ['alibabacloud', 'Alibaba Cloud Linux'], freebsd: ['freebsd', 'FreeBSD'], openbsd: ['openbsd', 'OpenBSD'], netbsd: ['netbsd', 'NetBSD'],
+  android: ['android', 'Android'], windows: ['windows', 'Windows'], darwin: ['apple', 'macOS'], macos: ['apple', 'macOS'], asahi: ['asahilinux', 'Asahi'],
+  proxmox: ['proxmox', 'Proxmox VE'], openwrt: ['openwrt', 'OpenWrt'], istoreos: ['openwrt', 'iStoreOS'], immortalwrt: ['openwrt', 'ImmortalWrt'],
+  dsm: ['synology', 'Synology DSM'], qts: ['qnap', 'QNAP QTS'], quts: ['qnap', 'QNAP QuTS hero'], truenas: ['truenas', 'TrueNAS'], unraid: ['unraid', 'Unraid'],
+  openmediavault: ['openmediavault', 'OpenMediaVault'], fnos: ['linux', '飞牛 fnOS'], openeuler: ['linux', 'openEuler'], anolis: ['linux', 'Anolis OS'],
+  kylin: ['linux', '麒麟 Kylin'], uos: ['linux', 'UOS'], opencloudos: ['linux', 'OpenCloudOS'], tencentos: ['linux', 'TencentOS'], armbian: ['linux', 'Armbian'],
+};
+let osIcons = null;
+const osIconsReady = fetch('/static/vendor/os-icons.json').then(r => r.json()).then(j => { osIcons = j; }).catch(() => { osIcons = {}; });
+const osName = ho => { const id = (ho && ho.os || '').toLowerCase(); return id ? ((OS[id] || [, id.charAt(0).toUpperCase() + id.slice(1)])[1] + (ho.os_version ? ' ' + ho.os_version : '')) : ''; };
+function osIcon(ho, size = 14) {
+  const id = (ho && ho.os || '').toLowerCase();
+  const slug = (OS[id] || ['linux'])[0];
+  const ic = osIcons && (osIcons[slug] || osIcons.linux);
+  const el = h('span', { class: 'osi', title: osName(ho) || '未知系统' });
+  if (!ic) return el;
+  const ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg'), path = document.createElementNS(ns, 'path');
+  svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('width', size); svg.setAttribute('height', size);
+  path.setAttribute('d', ic[1]); path.setAttribute('fill', '#' + ic[0]); svg.append(path); el.append(svg);
+  return el;
+}
 const flag = cc => (cc && /^[a-z]{2}$/.test(cc)) ? String.fromCodePoint(...[...cc.toUpperCase()].map(c => 127397 + c.charCodeAt(0))) : '🌐';
 const latCls = (ms, loss) => (loss >= 1 || !ms) ? 'lat-x' : ms < 80 ? 'lat-g' : ms < 200 ? 'lat-y' : 'lat-r';
 const cycleName = { month: '月付', quarter: '季付', halfyear: '半年付', year: '年付', '2year': '两年付', '3year': '三年付', once: '一次性', free: '免费', '': '' };
@@ -121,23 +150,37 @@ async function loadMe() {
 }
 
 // ---------------------------------------------------------------- globe
-let worldTopo = null;
+let worldData = null;
+// 110m world map + small countries/territories it lacks (Singapore, Hong Kong, Macao, Malta, ...)
+// taken from the 50m map, keyed by ISO 3166 numeric id; plus an alpha-2 -> numeric table.
 async function loadWorld() {
-  if (!worldTopo) worldTopo = await (await fetch('/static/vendor/countries-110m.json')).json();
-  return worldTopo;
+  if (!worldData) {
+    const get = u => fetch('/static/vendor/' + u).then(r => r.json());
+    const [topo, extra, iso] = await Promise.all([get('countries-110m.json'), get('countries-extra.json'), get('iso-a2.json')]);
+    const feats = topojson.feature(topo, topo.objects.countries).features.concat(extra.features);
+    const byId = new Map();
+    for (const f of feats) if (f.id) {
+      f.small = extra.features.includes(f);
+      f.centroid = d3.geoCentroid(f);
+      byId.set(f.id, f);
+    }
+    worldData = { land: topojson.feature(topo, topo.objects.countries), borders: topojson.mesh(topo, topo.objects.countries, (a, b) => a !== b), byId, iso };
+  }
+  return worldData;
 }
+const regionName = (() => { let dn = null; try { dn = new Intl.DisplayNames(['zh-CN'], { type: 'region' }); } catch (e) {} return cc => { try { return (dn && cc && dn.of(cc.toUpperCase())) || (cc || '').toUpperCase(); } catch (e) { return (cc || '').toUpperCase(); } }; })();
 
 function createGlobe(container, onPick) {
   const canvas = h('canvas');
-  container.append(canvas, h('div', { class: 'globe-hint' }, '拖动旋转 · 滚轮缩放 · 点击节点查看详情'),
-    h('div', { class: 'globe-legend' }, h('span', null, h('i', { class: 'dot on' }), '在线'), h('span', null, h('i', { class: 'dot off' }), '离线'), h('span', null, h('i', { class: 'dot unk' }), '未接入')));
+  container.append(canvas, h('div', { class: 'globe-hint' }, '拖动旋转 · 滚轮缩放 · 点击国家或节点查看详情'),
+    h('div', { class: 'globe-legend' }, h('span', null, h('i', { class: 'lit on' }), '有节点在线'), h('span', null, h('i', { class: 'lit off' }), '节点全部离线'), h('span', null, h('i', { class: 'dot unk' }), '未接入')));
   const ctx = canvas.getContext('2d');
   const proj = d3.geoOrthographic().clipAngle(90).precision(0.6);
   const path = d3.geoPath(proj, ctx);
   const grat = d3.geoGraticule10();
-  let land = null, borders = null, points = [], zoom = 1, W = 0, H = 0, dpr = 1;
+  let world = null, points = [], lit = [], zoom = 1, W = 0, H = 0, dpr = 1, pending = null;
   let rot = [-60, -25, 0], dragging = false, lastInteract = 0, hover = null, alive = true, lastFrame = 0;
-  loadWorld().then(w => { land = topojson.feature(w, w.objects.countries); borders = topojson.mesh(w, w.objects.countries, (a, b) => a !== b); });
+  loadWorld().then(w => { world = w; if (pending) api.setServers(pending); });
 
   function resize() {
     const r = canvas.getBoundingClientRect(); dpr = Math.min(devicePixelRatio || 1, 2);
@@ -171,9 +214,25 @@ function createGlobe(container, onPick) {
     og.addColorStop(0, '#12305a'); og.addColorStop(1, '#081429');
     ctx.fillStyle = og; ctx.beginPath(); path({ type: 'Sphere' }); ctx.fill();
     ctx.beginPath(); path(grat); ctx.strokeStyle = 'rgba(148,163,184,0.08)'; ctx.lineWidth = 0.7; ctx.stroke();
-    if (land) {
-      ctx.beginPath(); path(land); ctx.fillStyle = '#1d3b63'; ctx.fill();
-      ctx.beginPath(); path(borders); ctx.strokeStyle = 'rgba(125,211,252,0.18)'; ctx.lineWidth = 0.6; ctx.stroke();
+    if (world) {
+      ctx.beginPath(); path(world.land); ctx.fillStyle = '#1d3b63'; ctx.fill();
+      ctx.beginPath(); path(world.borders); ctx.strokeStyle = 'rgba(125,211,252,0.18)'; ctx.lineWidth = 0.6; ctx.stroke();
+      // countries / regions with at least one node light up
+      const breath = 0.8 + 0.2 * Math.sin(ts / 700);
+      for (const c of lit) {
+        const col = c.status === 'on' ? '56,189,248' : c.status === 'off' ? '239,68,68' : '100,116,139';
+        const hot = hover === c;
+        ctx.beginPath(); path(c.f);
+        ctx.fillStyle = `rgba(${col},${(hot ? 0.75 : 0.5) * breath})`; ctx.shadowColor = `rgb(${col})`; ctx.shadowBlur = hot ? 18 : 12; ctx.fill(); ctx.shadowBlur = 0;
+        ctx.strokeStyle = `rgba(${col},0.95)`; ctx.lineWidth = hot ? 1.4 : 1; ctx.stroke();
+        // tiny places (Singapore, Hong Kong, Macao...) get a halo so they stay visible
+        const xy = project({ lon: c.f.centroid[0], lat: c.f.centroid[1] }); c.xy = xy;
+        if (xy && (c.f.small || path.area(c.f) < 40)) {
+          ctx.beginPath(); ctx.arc(xy[0], xy[1], 7 * Math.max(1, zoom * 0.7), 0, 2 * Math.PI);
+          ctx.fillStyle = `rgba(${col},${0.35 * breath})`; ctx.shadowColor = `rgb(${col})`; ctx.shadowBlur = 14; ctx.fill(); ctx.shadowBlur = 0;
+          ctx.strokeStyle = `rgba(${col},0.9)`; ctx.lineWidth = 1.2; ctx.stroke();
+        }
+      }
     }
     ctx.beginPath(); path({ type: 'Sphere' }); ctx.strokeStyle = 'rgba(56,189,248,0.35)'; ctx.lineWidth = 1; ctx.stroke();
     // links from online nodes to each other (subtle great-circle arcs)
@@ -188,12 +247,12 @@ function createGlobe(container, onPick) {
     for (const p of points) {
       const xy = project(p); p.xy = xy;
       if (!xy) continue;
-      const col = p.status === 'on' ? '34,197,94' : p.status === 'off' ? '239,68,68' : '100,116,139';
-      if (p.status !== 'unk') {
-        ctx.beginPath(); ctx.arc(xy[0], xy[1], 4 + pulse * 14, 0, 2 * Math.PI);
-        ctx.strokeStyle = `rgba(${col},${0.7 * (1 - pulse)})`; ctx.lineWidth = 1.5; ctx.stroke();
+      const col = p.status === 'on' ? '226,248,255' : p.status === 'off' ? '252,165,165' : '148,163,184';
+      if (p.status === 'on') {
+        ctx.beginPath(); ctx.arc(xy[0], xy[1], 3 + pulse * 9, 0, 2 * Math.PI);
+        ctx.strokeStyle = `rgba(${col},${0.6 * (1 - pulse)})`; ctx.lineWidth = 1.2; ctx.stroke();
       }
-      ctx.beginPath(); ctx.arc(xy[0], xy[1], hover === p ? 6.5 : 4.5, 0, 2 * Math.PI);
+      ctx.beginPath(); ctx.arc(xy[0], xy[1], hover === p ? 5 : 3, 0, 2 * Math.PI);
       ctx.fillStyle = `rgb(${col})`; ctx.shadowColor = `rgb(${col})`; ctx.shadowBlur = 10; ctx.fill(); ctx.shadowBlur = 0;
       if (p.servers.length > 1) {
         ctx.font = '600 10px sans-serif'; ctx.fillStyle = '#e2e8f0'; ctx.fillText('×' + p.servers.length, xy[0] + 7, xy[1] - 6);
@@ -204,9 +263,13 @@ function createGlobe(container, onPick) {
 
   function pick(ev) {
     const r = canvas.getBoundingClientRect(); const x = ev.clientX - r.left, y = ev.clientY - r.top;
-    let best = null, bd = 14;
+    let best = null, bd = 12;
     for (const p of points) if (p.xy) { const d = Math.hypot(p.xy[0] - x, p.xy[1] - y); if (d < bd) { bd = d; best = p; } }
-    return best;
+    if (best) return best;
+    for (const c of lit) if (c.xy && (c.f.small || path.area(c.f) < 40) && Math.hypot(c.xy[0] - x, c.xy[1] - y) < 12) return c;
+    const ll = proj.invert([x, y]);
+    if (!ll || d3.geoDistance(ll, [-rot[0], -rot[1]]) > Math.PI / 2) return null;
+    return lit.find(c => d3.geoContains(c.f, ll)) || null;
   }
   let start = null;
   canvas.addEventListener('pointerdown', e => { dragging = true; start = { x: e.clientX, y: e.clientY, r: rot.slice(), moved: false }; canvas.setPointerCapture(e.pointerId); canvas.classList.add('drag'); });
@@ -231,14 +294,23 @@ function createGlobe(container, onPick) {
   canvas.addEventListener('wheel', e => { e.preventDefault(); lastInteract = performance.now(); zoom = Math.max(0.7, Math.min(4, zoom * (e.deltaY < 0 ? 1.12 : 0.89))); }, { passive: false });
 
   function globeTip(p) {
-    return h('div', null, p.servers.map(s => h('div', null,
+    return h('div', null, p.cc ? h('div', { class: 'tt-t' }, flag(p.cc) + ' ' + regionName(p.cc) + ` · ${p.servers.length} 台`) : null, p.servers.map(s => h('div', null,
       h('div', { class: 'tt-t' }, h('span', { class: 'dot ' + statusOf(s) }), flag(s.country) + ' ' + s.name),
       h('div', { class: 'mute' }, s.location || ''),
       s.online && s.state ? h('div', null, `CPU ${s.state.cpu.toFixed(0)}% · 内存 ${pct(s.state.mem_used, s.host.mem_total).toFixed(0)}% · ↓${fmtSpeed(s.state.net_rx)} ↑${fmtSpeed(s.state.net_tx)}`) : h('div', { class: 'bad' }, s.last_seen ? '离线 · ' + ago(s.last_seen) : '未接入'),
       s.online ? h('div', { class: 'pingrow' }, pingChips(s)) : null)));
   }
-  return {
+  const api = {
     setServers(list) {
+      pending = list;
+      const byCc = new Map();
+      for (const s of list) if (s.country) { if (!byCc.has(s.country)) byCc.set(s.country, []); byCc.get(s.country).push(s); }
+      const status = ss => ss.some(s => s.online) ? 'on' : ss.some(s => s.last_seen) ? 'off' : 'unk';
+      lit = [];
+      if (world) for (const [cc, ss] of byCc) {
+        const f = world.byId.get(world.iso[cc]);
+        if (f) lit.push({ cc, f, servers: ss, status: status(ss) });
+      }
       const groups = new Map();
       for (const s of list) {
         if (!s.lat && !s.lon) continue;
@@ -251,6 +323,7 @@ function createGlobe(container, onPick) {
     focus(s) { rot = [-s.lon, -s.lat, 0]; lastInteract = performance.now() + 4000; },
     destroy() { alive = false; ro.disconnect(); },
   };
+  return api;
 }
 
 // ---------------------------------------------------------------- small widgets
@@ -278,23 +351,30 @@ function billLine(s) {
     h('span', { class: left != null && left <= 7 && b.cycle !== 'free' ? 'warn' : '' }, b.end && b.cycle !== 'free' ? `${b.end} 到期 · ${leftTxt}` : leftTxt));
 }
 
+const modeName = { sum: '双向', out: '仅出站', in: '仅入站', max: '取较大' };
+const trafText = t => `↓${fmtBytes(t.rx)} ↑${fmtBytes(t.tx)}`;
+const trafPct = t => t.limit_gb ? t.used / (t.limit_gb * 1073741824) * 100 : 0;
+const trafNote = t => `${t.start} 起 · ${t.next.slice(5)} 重置 · ${modeName[t.mode] || '双向'}计费` + (t.since ? ` · ${new Date(t.since * 1000).toLocaleDateString('zh-CN')} 开始统计` : '');
+
 function serverCard(s) {
   const st = s.state || {}, ho = s.host || {};
   const online = s.online;
   return h('div', { class: 'panel card' + (online ? '' : ' offline'), onclick: () => { location.hash = '#/server/' + s.id; } },
     h('div', { class: 'card-h' },
       h('span', { class: 'flag' }, flag(s.country)),
-      h('div', { style: { minWidth: 0, flex: 1 } }, h('div', { class: 'nm' }, s.name), h('div', { class: 'sub' }, [s.location, ho.os ? `${ho.os} ${ho.os_version || ''}` : '', ho.arch].filter(Boolean).join(' · '))),
+      h('div', { style: { minWidth: 0, flex: 1 } }, h('div', { class: 'nm' }, s.name),
+        h('div', { class: 'sub' }, ho.os ? [osIcon(ho, 12), ' '] : null, [osName(ho), s.location, ho.arch].filter(Boolean).join(' · '))),
       s.tag ? h('span', { class: 'tag' }, s.tag) : null,
       h('span', { class: 'dot ' + statusOf(s), title: online ? '在线' : '离线' })),
     online ? [
       h('div', { class: 'bars' },
         bar('CPU', st.cpu, `${st.cpu.toFixed(1)}% · ${ho.cpu_cores}核`),
         bar('内存', pct(st.mem_used, ho.mem_total), `${fmtBytes(st.mem_used)} / ${fmtBytes(ho.mem_total, 0)}`),
-        bar('硬盘', pct(st.disk_used, st.disk_total), `${fmtBytes(st.disk_used, 0)} / ${fmtBytes(st.disk_total, 0)}`)),
+        bar('硬盘', pct(st.disk_used, st.disk_total), `${fmtBytes(st.disk_used, 0)} / ${fmtBytes(st.disk_total, 0)}`),
+        s.traffic && s.traffic.limit_gb ? bar('流量', trafPct(s.traffic), `${fmtBytes(s.traffic.used, 0)} / ${s.traffic.limit_gb >= 1024 ? (s.traffic.limit_gb / 1024).toFixed(s.traffic.limit_gb % 1024 ? 1 : 0) + ' TB' : s.traffic.limit_gb + ' GB'}`) : null),
       h('div', { class: 'kv' },
         h('span', null, '网速 ', h('b', null, `↓${fmtSpeed(st.net_rx)} ↑${fmtSpeed(st.net_tx)}`)),
-        h('span', null, '流量 ', h('b', null, `↓${fmtBytes(st.net_rx_sum)} ↑${fmtBytes(st.net_tx_sum)}`)),
+        h('span', { title: s.traffic ? trafNote(s.traffic) : '' }, '本月 ', h('b', null, s.traffic ? trafText(s.traffic) : '-')),
         h('span', null, '负载 ', h('b', null, `${st.load1.toFixed(2)} ${st.load5.toFixed(2)} ${st.load15.toFixed(2)}`)),
         h('span', null, '运行 ', h('b', null, fmtDur(st.uptime)))),
       h('div', { class: 'pingrow' }, pingChips(s)),
@@ -321,13 +401,13 @@ route(/^\/$/, async () => {
     const srv = ov.servers;
     const on = srv.filter(s => s.online);
     const rx = on.reduce((a, s) => a + s.state.net_rx, 0), tx = on.reduce((a, s) => a + s.state.net_tx, 0);
-    const trx = on.reduce((a, s) => a + s.state.net_rx_sum, 0), ttx = on.reduce((a, s) => a + s.state.net_tx_sum, 0);
+    const trx = srv.reduce((a, s) => a + (s.traffic ? s.traffic.rx : 0), 0), ttx = srv.reduce((a, s) => a + (s.traffic ? s.traffic.tx : 0), 0);
     const sitesUp = ov.sites.filter(s => s.status === 'up').length;
     statsEl.replaceChildren(
       h('div', { class: 'panel stat' }, h('div', { class: 'k' }, '在线机器'), h('div', { class: 'v' }, on.length, h('small', null, ' / ' + srv.length))),
       h('div', { class: 'panel stat' }, h('div', { class: 'k' }, '实时下行'), h('div', { class: 'v' }, fmtSpeed(rx))),
       h('div', { class: 'panel stat' }, h('div', { class: 'k' }, '实时上行'), h('div', { class: 'v' }, fmtSpeed(tx))),
-      h('div', { class: 'panel stat' }, h('div', { class: 'k' }, '累计流量 ↓/↑'), h('div', { class: 'v' }, fmtBytes(trx, 1), h('small', null, ' / ' + fmtBytes(ttx, 1)))),
+      h('div', { class: 'panel stat' }, h('div', { class: 'k' }, '本月流量 ↓/↑'), h('div', { class: 'v' }, fmtBytes(trx, 1), h('small', null, ' / ' + fmtBytes(ttx, 1)))),
       h('div', { class: 'panel stat' }, h('div', { class: 'k' }, '网站正常'), h('div', { class: 'v' }, sitesUp, h('small', null, ' / ' + ov.sites.length))));
     globe.setServers(srv);
     listBox.replaceChildren(...srv.map(s => h('div', { class: 'nl-item', onclick: () => globe.focus(s), ondblclick: () => { location.hash = '#/server/' + s.id; } },
@@ -446,12 +526,13 @@ route(/^\/server\/([a-z0-9]+)$/, async (id) => {
     const b = s.billing || {};
     const cell = (k, v) => h('div', { class: 'panel spec' }, h('div', { class: 'k' }, k), h('div', { class: 'v' }, v || '-'));
     specs.replaceChildren(...[
-      cell('系统', [ho.os, ho.os_version, ho.arch].filter(Boolean).join(' ') + (ho.virt ? ` (${ho.virt})` : '')),
+      cell('系统', h('span', null, osIcon(ho, 16), ' ', [osName(ho) || '-', ho.arch].filter(Boolean).join(' ') + (ho.virt ? ` (${ho.virt})` : ''))),
       cell('CPU', `${ho.cpu_model || '-'} · ${ho.cpu_cores || '-'} 核`),
       cell('内存 / Swap', `${fmtBytes(st.mem_used)} / ${fmtBytes(ho.mem_total)} · Swap ${fmtBytes(st.swap_used)} / ${fmtBytes(ho.swap_total)}`),
       cell('硬盘', `${fmtBytes(st.disk_used)} / ${fmtBytes(st.disk_total)}`),
       cell('内核', ho.kernel), cell('连接 / 进程', s.online ? `TCP ${st.tcp} · UDP ${st.udp} · 进程 ${st.procs}` : '-'),
-      cell('累计流量', s.online ? `↓ ${fmtBytes(st.net_rx_sum)} · ↑ ${fmtBytes(st.net_tx_sum)}` + (s.traffic_gb ? ` (限额 ${s.traffic_gb} GB)` : '') : '-'),
+      cell('本月流量', s.traffic ? h('span', null, `${trafText(s.traffic)} · 已用 ${fmtBytes(s.traffic.used)}` + (s.traffic.limit_gb ? ` / ${s.traffic.limit_gb} GB（${trafPct(s.traffic).toFixed(1)}%）` : ''), h('div', { class: 'help' }, trafNote(s.traffic))) : '-'),
+      cell('开机以来流量', s.online ? `↓ ${fmtBytes(st.net_rx_sum)} · ↑ ${fmtBytes(st.net_tx_sum)}` : '-'),
       cell('订阅', b.cycle === 'free' ? '免费' : [b.amount, cycleName[b.cycle], b.end ? `${b.end} 到期（剩 ${b.days_left} 天）` : '', b.auto_renew ? '自动续费' : ''].filter(Boolean).join(' · ')),
       state.me.admin ? cell('IP / Agent', `${s.ip || '-'} · v${s.agent_ver || '-'}${s.agent_term ? ' · 允许终端' : ''}`) : null,
       s.bandwidth ? cell('带宽', s.bandwidth) : null].filter(Boolean));
@@ -559,7 +640,7 @@ const CITIES = [
 ];
 
 function serverForm(s) {
-  s = s || { name: '', tag: '', order: 0, hidden: false, location: '', country: '', lat: 0, lon: 0, bandwidth: '', traffic_gb: 0, billing: { start: '', end: '', cycle: '', amount: '', auto_renew: true }, terminal_enabled: false };
+  s = s || { name: '', tag: '', order: 0, hidden: false, geo_manual: false, location: '', country: '', lat: 0, lon: 0, bandwidth: '', traffic_gb: 0, traffic_reset_day: 0, traffic_mode: 'sum', billing: { start: '', end: '', cycle: '', amount: '', auto_renew: true }, terminal_enabled: false };
   const f = {};
   const inp = (k, v, type = 'text', ph = '') => (f[k] = h('input', { type, value: v ?? '', placeholder: ph }));
   const city = h('select', { onchange: () => { const c = CITIES[city.value]; if (c) { f.location.value = c[0]; f.country.value = c[1]; f.lat.value = c[2]; f.lon.value = c[3]; } } },
@@ -568,25 +649,42 @@ function serverForm(s) {
   f.auto = h('input', { type: 'checkbox', checked: s.billing.auto_renew });
   f.hidden = h('input', { type: 'checkbox', checked: s.hidden });
   f.term = h('input', { type: 'checkbox', checked: s.terminal_enabled });
+  f.manual = h('input', { type: 'checkbox', checked: !!s.geo_manual });
+  f.reset = h('select', null, h('option', { value: 0, selected: !s.traffic_reset_day }, '自动：与到期日同一天（免费机器为每月 1 号）'),
+    Array.from({ length: 31 }, (_, i) => h('option', { value: i + 1, selected: s.traffic_reset_day === i + 1 }, `每月 ${i + 1} 号` + (i >= 28 ? '（小月取月末）' : ''))));
+  f.mode = h('select', null, Object.entries({ sum: '双向（入站 + 出站）', out: '仅出站', in: '仅入站', max: '入站、出站取较大值' }).map(([k, v]) => h('option', { value: k, selected: (s.traffic_mode || 'sum') === k }, v)));
+  const geoNow = h('div', { class: 'help' });
+  const manualBox = h('div', { class: 'stack' });
   const el = h('div', { class: 'stack' },
     h('div', { class: 'grid2' }, h('label', { class: 'f' }, '名称 *', inp('name', s.name)), h('label', { class: 'f' }, '标签（分组）', inp('tag', s.tag, 'text', '如 Europe'))),
-    h('label', { class: 'f' }, '位置（用于地球显示）', city),
-    h('div', { class: 'grid4' }, h('label', { class: 'f' }, '地点名称', inp('location', s.location)), h('label', { class: 'f' }, '国家代码', inp('country', s.country, 'text', 'de')),
-      h('label', { class: 'f' }, '纬度', inp('lat', s.lat, 'number')), h('label', { class: 'f' }, '经度', inp('lon', s.lon, 'number'))),
-    h('div', { class: 'grid3' }, h('label', { class: 'f' }, '带宽', inp('bandwidth', s.bandwidth, 'text', '1Gbps')), h('label', { class: 'f' }, '月流量限额 (GB)', inp('traffic', s.traffic_gb, 'number')), h('label', { class: 'f' }, '排序（越小越前）', inp('order', s.order, 'number'))),
+    h('div', { class: 'f' }, h('span', { class: 'mute', style: { fontSize: '12.5px' } }, '位置（用于地球显示）'),
+      h('label', { class: 'chk' }, f.manual, '手动指定位置'), geoNow,
+      manualBox),
+    h('div', { class: 'grid3' }, h('label', { class: 'f' }, '带宽', inp('bandwidth', s.bandwidth, 'text', '1Gbps')), h('label', { class: 'f' }, '月流量限额 (GB，0 为不限)', inp('traffic', s.traffic_gb, 'number')), h('label', { class: 'f' }, '排序（越小越前）', inp('order', s.order, 'number'))),
+    h('div', { class: 'grid2' }, h('label', { class: 'f' }, '流量重置日', f.reset), h('label', { class: 'f' }, '流量计算方式', f.mode)),
     h('div', { class: 'grid4' }, h('label', { class: 'f' }, '价格', inp('amount', s.billing.amount, 'text', '€9.9')), h('label', { class: 'f' }, '计费周期', f.cycle),
       h('label', { class: 'f' }, '开始日期', inp('start', s.billing.start, 'date')), h('label', { class: 'f' }, '到期日期', inp('end', s.billing.end, 'date'))),
     h('div', { class: 'row' }, h('label', { class: 'chk' }, f.auto, '自动续费（到期日自动按周期顺延）'), h('label', { class: 'chk' }, f.hidden, '对访客隐藏'), h('label', { class: 'chk' }, f.term, '允许此机器的网页终端')));
+  manualBox.append(city,
+    h('div', { class: 'grid4' }, h('label', { class: 'f' }, '地点名称', inp('location', s.location)), h('label', { class: 'f' }, '国家/地区代码', inp('country', s.country, 'text', 'de')),
+      h('label', { class: 'f' }, '纬度', inp('lat', s.lat, 'number')), h('label', { class: 'f' }, '经度', inp('lon', s.lon, 'number'))));
+  const syncGeo = () => {
+    manualBox.classList.toggle('hidden', !f.manual.checked);
+    geoNow.textContent = f.manual.checked ? '手动填写后，不再根据 IP 自动更新。'
+      : '默认根据 agent 连接时的公网 IP，用本地 IP 库自动定位（IP geolocation by DB-IP）。' + (s.country ? `当前：${flag(s.country)} ${regionName(s.country)}${s.location ? ' · ' + s.location : ''}` : '当前：等待 agent 连接');
+  };
+  f.manual.addEventListener('change', syncGeo); syncGeo();
   el.value = () => ({
+    geo_manual: f.manual.checked,
     name: f.name.value, tag: f.tag.value, order: +f.order.value || 0, hidden: f.hidden.checked, location: f.location.value, country: f.country.value.toLowerCase(),
-    lat: +f.lat.value || 0, lon: +f.lon.value || 0, bandwidth: f.bandwidth.value, traffic_gb: +f.traffic.value || 0, terminal_enabled: f.term.checked,
+    lat: +f.lat.value || 0, lon: +f.lon.value || 0, bandwidth: f.bandwidth.value, traffic_gb: +f.traffic.value || 0, traffic_reset_day: +f.reset.value || 0, traffic_mode: f.mode.value, terminal_enabled: f.term.checked,
     billing: { amount: f.amount.value, cycle: f.cycle.value, start: f.start.value, end: f.end.value, auto_renew: f.auto.checked },
   });
   return el;
 }
 
-const toReq = s => ({ name: s.name, tag: s.tag, order: s.order, hidden: s.hidden, location: s.location, country: s.country, lat: s.lat, lon: s.lon,
-  bandwidth: s.bandwidth, traffic_gb: s.traffic_gb, billing: s.billing, terminal_enabled: s.terminal_enabled });
+const toReq = s => ({ name: s.name, tag: s.tag, order: s.order, hidden: s.hidden, geo_manual: !!s.geo_manual, location: s.location, country: s.country, lat: s.lat, lon: s.lon,
+  bandwidth: s.bandwidth, traffic_gb: s.traffic_gb, traffic_reset_day: s.traffic_reset_day || 0, traffic_mode: s.traffic_mode || '', billing: s.billing, terminal_enabled: s.terminal_enabled });
 
 function showInstall(name, inst) {
   const rmNezha = h('input', { type: 'checkbox' });
@@ -606,7 +704,7 @@ async function adminServers() {
   const rows = adminData.servers.sort((a, b) => a.order - b.order).map(s => {
     const l = live[s.id] || {};
     return h('tr', null,
-      h('td', null, h('span', { class: 'dot ' + statusOf(l) }), flag(s.country), ' ', h('b', null, s.name), s.hidden ? h('span', { class: 'tag', style: { marginLeft: '6px' } }, '隐藏') : null,
+      h('td', null, h('span', { class: 'dot ' + statusOf(l) }), flag(s.country), ' ', l && l.host && l.host.os ? [osIcon(l.host), ' '] : null, h('b', null, s.name), s.hidden ? h('span', { class: 'tag', style: { marginLeft: '6px' } }, '隐藏') : null,
         h('div', { class: 'help' }, s.location || '')),
       h('td', { class: 'mono' }, l.ip || '-', h('div', { class: 'help' }, l.agent_ver ? 'agent v' + l.agent_ver : (l.enrolled ? '已注册' : '未安装'))),
       h('td', null, l.online ? h('span', { class: 'ok' }, '在线') : h('span', { class: 'mute' }, ago(l.last_seen))),
@@ -797,5 +895,6 @@ route(/^\/term\/([a-z0-9]+)$/, async (id) => {
 // ---------------------------------------------------------------- boot
 (async () => {
   try { await loadMe(); } catch (e) { /* public view still works */ state.me = { admin: false }; }
+  await osIconsReady;
   render();
 })();

@@ -77,6 +77,7 @@ type Live struct {
 	Stats   ring[StatPoint]
 	Ping    map[string]*ring[PingPoint]
 	PingNow map[string]proto.PingResult
+	Traffic Traffic
 }
 
 type SiteLive struct {
@@ -189,6 +190,7 @@ type histSnapshot struct {
 		Host  proto.HostInfo              `json:"host"`
 		Last  time.Time                   `json:"last"`
 		IP    string                      `json:"ip"`
+		Traf  Traffic                     `json:"traffic"`
 	} `json:"servers"`
 	Sites map[string]struct {
 		Hist   ring[SitePoint]   `json:"hist"`
@@ -207,10 +209,11 @@ func (rt *Runtime) save(dir string) error {
 		Host  proto.HostInfo              `json:"host"`
 		Last  time.Time                   `json:"last"`
 		IP    string                      `json:"ip"`
+		Traf  Traffic                     `json:"traffic"`
 	}{}
 	for id, l := range rt.srv {
 		e := snap.Servers[id]
-		e.Stats, e.Ping, e.Host, e.Last, e.IP = l.Stats, l.Ping, l.Host, l.LastSeen, l.IP
+		e.Stats, e.Ping, e.Host, e.Last, e.IP, e.Traf = l.Stats, l.Ping, l.Host, l.LastSeen, l.IP, l.Traffic
 		snap.Servers[id] = e
 	}
 	snap.Sites = map[string]struct {
@@ -275,7 +278,7 @@ func (rt *Runtime) load(dir string) error {
 				l.Ping[k] = v
 			}
 		}
-		l.Host, l.LastSeen, l.IP = e.Host, e.Last, e.IP
+		l.Host, l.LastSeen, l.IP, l.Traffic = e.Host, e.Last, e.IP, e.Traf
 		l.Since = e.Last
 	}
 	for id, e := range snap.Sites {

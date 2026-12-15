@@ -45,6 +45,7 @@ func collectHost() proto.HostInfo {
 	if h.OSVersion == "" {
 		h.OSVersion = strings.TrimSpace(readFile("/etc/debian_version"))
 	}
+	detectAppliance(&h)
 	var u syscall.Utsname
 	if syscall.Uname(&u) == nil {
 		h.Kernel = utsString(u.Release[:])
@@ -310,4 +311,42 @@ func (c *collector) collect() proto.State {
 	s.Procs = countProcs()
 	s.Uptime = uptimeSeconds()
 	return s
+}
+
+func exists(p string) bool { _, err := os.Stat(p); return err == nil }
+
+// kv reads `key = value` / `key="value"` pairs from small config files.
+func kv(path, key string) string {
+	for _, line := range strings.Split(readFile(path), "\n") {
+		k, v, ok := strings.Cut(line, "=")
+		if ok && strings.TrimSpace(k) == key {
+			return strings.Trim(strings.TrimSpace(v), `"`)
+		}
+	}
+	return ""
+}
+
+// detectAppliance recognises NAS / hypervisor systems whose os-release is
+// missing or just says "debian".
+func detectAppliance(h *proto.HostInfo) {
+	switch {
+	case exists("/etc.defaults/VERSION") || exists("/etc/synoinfo.conf"):
+		h.OS, h.OSVersion = "dsm", kv("/etc.defaults/VERSION", "productversion")
+	case exists("/etc/config/uLinux.conf"):
+		h.OS, h.OSVersion = "qts", kv("/etc/config/uLinux.conf", "Version")
+		if strings.Contains(strings.ToLower(readFile("/etc/platform.conf")), "quts") {
+			h.OS = "quts"
+		}
+	case exists("/etc/unraid-version"):
+		h.OS, h.OSVersion = "unraid", kv("/etc/unraid-version", "version")
+	case exists("/usr/share/truenas") || exists("/etc/truenas_conf") || strings.Contains(strings.ToLower(readFile("/etc/version")), "truenas"):
+		h.OS, h.OSVersion = "truenas", strings.TrimSpace(readFile("/etc/version"))
+	case exists("/etc/openmediavault"):
+		h.OS = "openmediavault"
+	case exists("/usr/bin/pveversion") || exists("/etc/pve"):
+		h.OS = "proxmox"
+	}
+	if len(h.OSVersion) > 32 {
+		h.OSVersion = h.OSVersion[:32]
+	}
 }

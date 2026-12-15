@@ -215,3 +215,10 @@ main, .stats > *, .hero > *, .cards > *, .specs > *, .charts > *, .admin > *, .g
   .globe-legend { right: 10px; gap: 8px; }
   .chart-box { height: 240px; } .chart-box.tall { height: 280px; }
 }
+
+/* globe legend: lit-country swatches */
+.lit { display: inline-block; width: 12px; height: 8px; border-radius: 2px; margin-right: 5px; vertical-align: middle; }
+.lit.on { background: rgba(56,189,248,.6); box-shadow: 0 0 8px rgba(56,189,248,.9); border: 1px solid #7dd3fc; }
+.lit.off { background: rgba(239,68,68,.5); box-shadow: 0 0 8px rgba(239,68,68,.8); border: 1px solid #fca5a5; }
+.osi { display: inline-flex; vertical-align: -2px; }
+.osi svg { display: block; }

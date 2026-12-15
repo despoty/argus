@@ -36,6 +36,7 @@ type App struct {
 	auth    *Auth
 	hub     *Hub
 	alerts  *Alerts
+	geo     *GeoDB
 
 	pubCache  cache
 	histMu    sync.Mutex
@@ -57,6 +58,7 @@ func main() {
 	distDir := flag.String("dist", env("ARGUS_DIST", "/opt/argus/dist"), "directory with agent binaries [ARGUS_DIST]")
 	publicURL := flag.String("public-url", env("ARGUS_PUBLIC_URL", ""), "public https URL, e.g. https://status.example.com [ARGUS_PUBLIC_URL]")
 	proxies := flag.String("trusted-proxies", env("ARGUS_TRUSTED_PROXIES", "127.0.0.1/8,::1/128"), "comma-separated CIDRs whose X-Real-IP / X-Forwarded-For is trusted [ARGUS_TRUSTED_PROXIES]")
+	geoip := flag.String("geoip", env("ARGUS_GEOIP", "auto"), "server geolocation: auto (download DB-IP City Lite into the data dir, refreshed monthly), off, or a path to a .mmdb city database [ARGUS_GEOIP]")
 	demo := flag.Bool("demo", env("ARGUS_DEMO", "") == "1", "fill the dashboard with fictional servers and synthetic data (preview only) [ARGUS_DEMO=1]")
 	flag.Parse()
 
@@ -80,6 +82,11 @@ func main() {
 	_ = st.Update(func(d *Data) error { d.Settings.PublicURL = strings.TrimRight(*publicURL, "/"); return nil })
 
 	app := newApp(*dataDir, *distDir, st)
+	if *demo && *geoip == "auto" {
+		*geoip = "off" // demo servers carry their own coordinates
+	}
+	app.geo = newGeo(*dataDir, *geoip)
+	app.geo.start(app.relocateAll)
 	if *demo {
 		log.Printf("DEMO MODE: fictional servers with synthetic data; do not use in production")
 		app.startDemo()

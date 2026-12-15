@@ -197,6 +197,7 @@ func (h *Hub) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 	}
 	rt.mu.Unlock()
 	log.Printf("agent %s connected from %s", id, ip)
+	go h.app.locate(id, ip)
 	h.app.alerts.serverOnline(id, wasOnline)
 
 	defer func() {
@@ -255,6 +256,17 @@ func (h *Hub) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Hub) onAgentMsg(id string, m proto.Msg) {
+	var period trafficPeriod
+	if m.T == "state" {
+		now := time.Now()
+		day := 1
+		h.app.store.View(func(d *Data) {
+			if s := d.server(id); s != nil {
+				day = resetDay(s, now)
+			}
+		})
+		period = periodFor(day, now)
+	}
 	var known map[string]bool
 	if m.T == "http" {
 		known = map[string]bool{}
@@ -285,6 +297,7 @@ func (h *Hub) onAgentMsg(id string, m proto.Msg) {
 	case "state":
 		if m.State != nil {
 			l.addState(*m.State)
+			l.addTraffic(*m.State, period, time.Now())
 		}
 	case "ping":
 		if len(m.Ping) <= proto.MaxPingTargets {
