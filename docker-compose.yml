@@ -1,0 +1,42 @@
+# Argus panel behind Caddy (automatic HTTPS).
+# 1. Point a DNS record (e.g. status.example.com) at this host.
+# 2. Set DOMAIN below (or in .env), then: docker compose up -d
+services:
+  argus:
+    image: ${ARGUS_IMAGE:-bytezen/argus:latest}
+    container_name: argus
+    restart: unless-stopped
+    environment:
+      ARGUS_PUBLIC_URL: https://${DOMAIN:?set DOMAIN, e.g. status.example.com}
+      # only the caddy container may set X-Real-IP / X-Forwarded-For
+      ARGUS_TRUSTED_PROXIES: 172.16.0.0/12,10.0.0.0/8,192.168.0.0/16
+      TZ: ${TZ:-UTC}
+    volumes:
+      - argus-data:/data
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    networks: [argus]
+    # no published port: Argus is only reachable through Caddy
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: argus-caddy
+    restart: unless-stopped
+    ports: ["80:80", "443:443", "443:443/udp"]
+    environment:
+      DOMAIN: ${DOMAIN}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks: [argus]
+
+volumes:
+  argus-data:
+  caddy-data:
+  caddy-config:
+
+networks:
+  argus:

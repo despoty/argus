@@ -1,0 +1,6 @@
+/bin/
+/dist/
+/data/
+*.json.gz
+setup-code
+.env

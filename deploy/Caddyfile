@@ -1,0 +1,6 @@
+{$DOMAIN} {
+	encode zstd gzip
+	reverse_proxy argus:8650 {
+		header_up X-Real-IP {remote_host}
+	}
+}
