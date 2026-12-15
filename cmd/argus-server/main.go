@@ -87,6 +87,9 @@ func main() {
 	}
 	app.geo = newGeo(*dataDir, *geoip)
 	app.geo.start(app.relocateAll)
+	if env("ARGUS_CONTROL", "on") != "off" {
+		app.serveControl(controlPath(*dataDir))
+	}
 	if *demo {
 		log.Printf("DEMO MODE: fictional servers with synthetic data; do not use in production")
 		app.startDemo()
@@ -357,7 +360,25 @@ func subcommand(cmd string, args []string) {
 	}
 	fsf := flag.NewFlagSet(cmd, flag.ExitOnError)
 	dataDir := fsf.String("data", env("ARGUS_DATA", "/var/lib/argus"), "data directory")
+	timeout := fsf.Duration("timeout", 10*time.Minute, "exec: per-server timeout")
 	_ = fsf.Parse(args)
+	switch cmd {
+	case "servers":
+		cliServers(*dataDir)
+		return
+	case "exec":
+		if fsf.NArg() < 2 {
+			fatalf("usage: argus-server exec [--timeout 10m] <server|a,b|all> 'command'")
+		}
+		cliExec(*dataDir, fsf.Arg(0), strings.Join(fsf.Args()[1:], " "), *timeout)
+		return
+	case "shell":
+		if fsf.NArg() != 1 {
+			fatalf("usage: argus-server shell <server>")
+		}
+		cliShell(*dataDir, fsf.Arg(0))
+		return
+	}
 	if cmd == "setup-code" {
 		b, err := os.ReadFile(filepath.Join(*dataDir, "setup-code"))
 		if err != nil {
@@ -425,6 +446,6 @@ func subcommand(cmd string, args []string) {
 		}
 		fmt.Printf("curl -fsSL %s/install.sh | sudo bash -s -- --token %s\n", pub, tok)
 	default:
-		log.Fatalf("unknown command %q (commands: setup-code, reset-admin, seed, install-token, version)", cmd)
+		log.Fatalf("unknown command %q (commands: servers, exec, shell, setup-code, reset-admin, seed, install-token, version)", cmd)
 	}
 }

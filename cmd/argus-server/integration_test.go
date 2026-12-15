@@ -266,6 +266,22 @@ func TestEndToEnd(t *testing.T) {
 	}
 	t.Logf("terminal works: resize + command output received")
 
+	// --- local control socket: list + exec through the same terminal channel
+	app.serveControl(controlPath(tmp))
+	list, err := ctlListServers(tmp)
+	if err != nil || len(list) != 1 || !list[0].Terminal {
+		t.Fatalf("control servers: %v %+v", err, list)
+	}
+	script := "echo \"it's a 'quoted' $((6*7))\"\nfor i in 1 2 3; do printf 'line%s\\n' $i; done\necho to-stderr >&2\n: " + strings.Repeat("x", 6000) + "\nexit 3"
+	out2, code2, err := runRemote(tmp, list[0], script, 30*time.Second)
+	if err != nil {
+		t.Fatalf("exec: %v (out %q)", err, out2)
+	}
+	if want := "it's a 'quoted' 42\nline1\nline2\nline3\nto-stderr\n"; out2 != want || code2 != 3 {
+		t.Fatalf("exec: got %q exit %d, want %q exit 3", out2, code2, want)
+	}
+	t.Logf("control exec works: output and exit code round-trip")
+
 	// --- per-server switch off -> refused again
 	code, _ = adm.do("PUT", "/api/admin/servers/"+cr.ID, map[string]any{"name": "test-box", "terminal_enabled": false}, true)
 	if code != 200 {
