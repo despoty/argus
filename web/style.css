@@ -191,3 +191,27 @@ table.t tr:hover td { background: rgba(20,32,56,.5); }
   main { padding: 14px; } .top { padding: 10px 14px; gap: 12px; } .globe-wrap { height: 360px; }
   .grid2, .grid3, .grid4 { grid-template-columns: 1fr; } .cards { grid-template-columns: 1fr; }
 }
+
+/* ---- mobile: never let anything widen the page ---- */
+html, body { overflow-x: hidden; }
+@supports (overflow-x: clip) { html, body { overflow-x: clip; } }
+main, .stats > *, .hero > *, .cards > *, .specs > *, .charts > *, .admin > *, .grid2 > *, .grid3 > *, .grid4 > *,
+.kv > *, .nl-item > *, .site > *, .card-h > *, .bill > * { min-width: 0; }
+.spec .v, .kv, .help, .infobox, .warnbox, .codebox, table.t td { overflow-wrap: anywhere; }
+.chart-box { display: flex; flex-direction: column; }
+.chart-head { height: auto; min-height: 22px; flex-wrap: wrap; row-gap: 4px; }
+.chart-box canvas { flex: 1; min-height: 0; height: auto; }
+
+@media (max-width: 640px) {
+  .top { flex-wrap: wrap; row-gap: 6px; }
+  nav { order: 3; flex: 1 0 100%; overflow-x: auto; scrollbar-width: none; }
+  #userbox { margin-left: auto; gap: 8px; min-width: 0; }
+  #userbox > span { max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  table.t { display: block; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  table.t th, table.t td { white-space: nowrap; }
+  .detail-h { flex-wrap: wrap; }
+  .sec-title { flex-wrap: wrap; }
+  .toast { left: 14px; right: 14px; max-width: none; }
+  .globe-legend { right: 10px; gap: 8px; }
+  .chart-box { height: 240px; } .chart-box.tall { height: 280px; }
+}

@@ -368,7 +368,9 @@ function lineChart(canvas, series, opt = {}) {
       ctx.beginPath(); ctx.moveTo(L, yy); ctx.lineTo(W - Rr, yy); ctx.stroke();
       ctx.fillText((opt.fmt || (v => v.toFixed(0)))(v), 4, yy + 4);
     }
-    const span = t1 - t0, step = span > 86400 ? 6 * 3600 : span > 21600 ? 3 * 3600 : 3600;
+    // pick the smallest hour step that keeps time labels >= 60px apart (narrow phone screens)
+    const pxPerSec = (W - L - Rr) / (t1 - t0);
+    const step = [1, 2, 3, 6, 12, 24].map(h => h * 3600).find(st => st * pxPerSec >= 60) || 86400;
     for (let t = Math.ceil(t0 / step) * step; t <= t1; t += step) {
       const d = new Date(t * 1000);
       ctx.fillText(`${String(d.getHours()).padStart(2, '0')}:00`, x(t) - 14, H - 4);
