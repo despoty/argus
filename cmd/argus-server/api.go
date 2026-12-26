@@ -400,7 +400,8 @@ func (app *App) installInfo(serverID string) (map[string]string, error) {
 		return nil, err
 	}
 	base := fmt.Sprintf("curl -fsSL %s/install.sh | sudo bash -s -- --token %s", pub, tok)
-	return map[string]string{"cmd": base, "cmd_terminal": base + " --terminal", "expires": time.Now().Add(24 * time.Hour).Format("2006-01-02 15:04")}, nil
+	plain := strings.Replace(base, "| sudo bash", "| bash", 1)
+	return map[string]string{"cmd": base, "cmd_terminal": base + " --terminal", "cmd_unraid": plain, "cmd_unraid_terminal": plain + " --terminal", "expires": time.Now().Add(24 * time.Hour).Format("2006-01-02 15:04")}, nil
 }
 
 func (app *App) actor(r *http.Request) string {

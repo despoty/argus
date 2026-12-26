@@ -11,6 +11,7 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"mime"
 	"net/http"
 	"net/url"
 	"os"
@@ -228,6 +229,7 @@ func (app *App) routes() http.Handler {
 	mux.HandleFunc("GET /api/admin/audit", adm(app.handleAudit))
 
 	// static frontend
+	_ = mime.AddExtensionType(".woff2", "font/woff2")
 	static, _ := fs.Sub(web.FS, ".")
 	fileServer := http.FileServer(http.FS(static))
 	mux.HandleFunc("GET /static/", limit(apiL, func(w http.ResponseWriter, r *http.Request) {
@@ -290,6 +292,9 @@ const installScript = `#!/usr/bin/env bash
 # Argus agent installer. Usage:
 #   curl -fsSL {{.Server}}/install.sh | sudo bash -s -- --token TOKEN [--terminal] [--remove-nezha]
 #   curl -fsSL {{.Server}}/install.sh | sudo bash -s -- --uninstall
+# Unraid has no sudo and no systemd: run the same command as root without "sudo".
+# There the agent lives on the flash drive (/boot/config/argus) and is started
+# from /boot/config/go, because everything else is wiped on reboot.
 set -euo pipefail
 SERVER="{{.Server}}"
 SHA_amd64="{{.SHAamd64}}"
@@ -305,7 +310,22 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ "$(id -u)" -eq 0 ] || { echo "please run as root (sudo)" >&2; exit 1; }
-command -v systemctl >/dev/null || { echo "systemd is required" >&2; exit 1; }
+UNRAID=0; [ -f /etc/unraid-version ] && [ -d /boot/config ] && UNRAID=1
+[ "$UNRAID" -eq 1 ] || command -v systemctl >/dev/null || { echo "systemd is required" >&2; exit 1; }
+UDIR=/boot/config/argus; UGO=/boot/config/go; UPID=/var/run/argus-agent.pid
+unraid_stop() {
+  if [ -f "$UPID" ]; then kill "$(cat "$UPID")" 2>/dev/null || true; rm -f "$UPID"; fi
+  pkill -x argus-agent 2>/dev/null || true
+}
+unraid_unhook() {
+  [ -f "$UGO" ] && sed -i '/# argus-agent$/d' "$UGO" || true
+}
+
+if [ "$UNRAID" -eq 1 ] && [ "$UNINSTALL" -eq 1 ]; then
+  unraid_stop; unraid_unhook
+  rm -rf "$UDIR" /usr/local/bin/argus-agent /var/log/argus-agent.log
+  echo "argus-agent removed (Unraid)"; exit 0
+fi
 
 if [ "$UNINSTALL" -eq 1 ]; then
   systemctl disable --now argus-agent 2>/dev/null || true
@@ -326,6 +346,45 @@ esac
 TMP="$(mktemp)"; trap 'rm -f "$TMP"' EXIT
 curl -fsSL --proto '=https' --tlsv1.2 "$SERVER/dl/argus-agent-linux-$ARCH" -o "$TMP"
 echo "$SHA  $TMP" | sha256sum -c --quiet - || { echo "checksum mismatch, aborting" >&2; exit 1; }
+
+if [ "$UNRAID" -eq 1 ]; then
+  # Unraid: binary and config on the flash drive, copied to RAM and started at boot.
+  unraid_stop
+  mkdir -p "$UDIR"
+  cp "$TMP" "$UDIR/argus-agent"
+  install -m 0755 -o root -g root "$TMP" /usr/local/bin/argus-agent
+  if [ "$TERMINAL" -eq 1 ]; then
+    /usr/local/bin/argus-agent enroll --server "$SERVER" --token "$TOKEN" --terminal --config "$UDIR/agent.json"
+  else
+    /usr/local/bin/argus-agent enroll --server "$SERVER" --token "$TOKEN" --config "$UDIR/agent.json"
+  fi
+  cat > "$UDIR/start.sh" <<'START'
+#!/bin/bash
+# Started from /boot/config/go at boot. Restarts the agent if it exits.
+D=/boot/config/argus; PID=/var/run/argus-agent.pid
+if [ -f "$PID" ] && kill -0 "$(cat "$PID")" 2>/dev/null; then exit 0; fi
+install -m 0755 -o root -g root "$D/argus-agent" /usr/local/bin/argus-agent || exit 1
+setsid nohup bash -c 'echo $$ > /var/run/argus-agent.pid
+while :; do
+  /usr/local/bin/argus-agent run --config /boot/config/argus/agent.json >>/var/log/argus-agent.log 2>&1
+  [ "$(wc -c < /var/log/argus-agent.log)" -gt 1048576 ] && : > /var/log/argus-agent.log
+  sleep 5
+done' >/dev/null 2>&1 < /dev/null &
+START
+  unraid_unhook
+  [ -f "$UGO" ] || printf '#!/bin/bash\n' > "$UGO"
+  echo 'bash /boot/config/argus/start.sh # argus-agent' >> "$UGO"
+  bash "$UDIR/start.sh"
+  sleep 3
+  if pgrep -x argus-agent >/dev/null; then
+    echo "argus-agent is running on Unraid (user: root; starts at boot from $UGO)"
+  else
+    tail -n 20 /var/log/argus-agent.log 2>/dev/null; exit 1
+  fi
+  [ "$REMOVE_NEZHA" -eq 1 ] && echo "note: --remove-nezha is not supported on Unraid, skipped"
+  exit 0
+fi
+
 systemctl stop argus-agent 2>/dev/null || true
 install -m 0755 -o root -g root "$TMP" /usr/local/bin/argus-agent
 

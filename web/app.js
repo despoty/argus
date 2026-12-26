@@ -75,6 +75,14 @@ function osIcon(ho, size = 14) {
   path.setAttribute('d', ic[1]); path.setAttribute('fill', '#' + ic[0]); svg.append(path); el.append(svg);
   return el;
 }
+// Windows has no country-flag emoji glyphs; there only, load a flags-only font (Twemoji Country Flags, CC-BY 4.0, bundled).
+if (/Windows/.test(navigator.userAgent)) {
+  const st = document.createElement('style');
+  st.textContent = '@font-face{font-family:"Twemoji Country Flags";font-display:swap;src:url("/static/vendor/TwemojiCountryFlags.woff2") format("woff2");' +
+    'unicode-range:U+1F1E6-1F1FF,U+1F3F4,U+E0062-E0063,U+E0065,U+E0067,U+E006C,U+E006E,U+E0073-E0074,U+E0077,U+E007F}' +
+    'body,select,option,input,button,textarea{font-family:"Twemoji Country Flags",-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif}';
+  document.head.appendChild(st);
+}
 const flag = cc => (cc && /^[a-z]{2}$/.test(cc)) ? String.fromCodePoint(...[...cc.toUpperCase()].map(c => 127397 + c.charCodeAt(0))) : '🌐';
 const latCls = (ms, loss) => (loss >= 1 || !ms) ? 'lat-x' : ms < 80 ? 'lat-g' : ms < 200 ? 'lat-y' : 'lat-r';
 const cycleName = { month: '月付', quarter: '季付', halfyear: '半年付', year: '年付', '2year': '两年付', '3year': '三年付', once: '一次性', free: '免费', '': '' };
@@ -688,14 +696,16 @@ const toReq = s => ({ name: s.name, tag: s.tag, order: s.order, hidden: s.hidden
 
 function showInstall(name, inst) {
   const rmNezha = h('input', { type: 'checkbox' });
-  const a = h('div'), b = h('div');
+  const a = h('div'), b = h('div'), u = h('div');
   const upd = () => { const x = rmNezha.checked ? ' --remove-nezha' : ''; a.replaceChildren(copyBox(inst.cmd + x)); b.replaceChildren(copyBox(inst.cmd_terminal + x)); };
+  if (inst.cmd_unraid) u.replaceChildren(copyBox(inst.cmd_unraid), h('div', { class: 'mute', style: { margin: '6px 0' } }, '允许网页终端：'), copyBox(inst.cmd_unraid_terminal));
   rmNezha.addEventListener('change', upd); upd();
   modal('安装 agent：' + name, h('div', { class: 'stack' },
     h('div', { class: 'infobox' }, '在目标机器上以 root 执行下面的命令。命令中的令牌一次性有效，', h('b', null, inst.expires), ' 前可用；重新生成会使旧令牌失效。安装脚本会校验二进制的 SHA-256。'),
     h('label', { class: 'chk' }, rmNezha, '同时卸载旧的哪吒 agent'),
     h('div', null, h('div', { class: 'mute', style: { marginBottom: '6px' } }, '① 标准安装（推荐）：以低权限用户运行，并启用 systemd 沙箱，无法开启终端'), a),
-    h('div', null, h('div', { class: 'mute', style: { marginBottom: '6px' } }, '② 允许网页 root 终端：以 root 运行（仍需在网页中同时打开全局开关和单机开关）'), b)));
+    h('div', null, h('div', { class: 'mute', style: { marginBottom: '6px' } }, '② 允许网页 root 终端：以 root 运行（仍需在网页中同时打开全局开关和单机开关）'), b),
+    inst.cmd_unraid ? h('details', null, h('summary', null, '③ Unraid（没有 sudo 和 systemd）'), h('div', { class: 'mute', style: { margin: '6px 0' } }, '在 Unraid 终端里以 root 执行。程序和配置保存在 U 盘 /boot/config/argus，开机由 /boot/config/go 自动启动；Unraid 上 agent 总是以 root 运行，没有 systemd 沙箱。'), u) : null));
 }
 
 async function adminServers() {

@@ -65,6 +65,8 @@ Argus 必须运行在 HTTPS 之后：登录 Cookie 带 `Secure`，agent 也只�
    curl -fsSL https://status.example.com/install.sh | sudo bash -s -- --token <一次性令牌>
    ```
 
+   Unraid 没有 sudo 和 systemd：去掉 `sudo`，在 Unraid 终端里以 root 执行同一条命令。脚本会自动识别 Unraid，把 agent 和配置放在 U 盘 `/boot/config/argus`，并通过 `/boot/config/go` 开机自启（agent 以 root 运行）。
+
 ### 已有反向代理（nginx、Traefik 等）
 
 ```bash
